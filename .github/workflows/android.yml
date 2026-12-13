@@ -6,16 +6,22 @@ on:
     paths:
       - 'app/**'
       - 'gradle/**'
+      - '.github/workflows/**'
+      - 'scripts/**'
       - '*.gradle.kts'
       - 'gradle.properties'
       - 'gradlew'
+      - 'gradlew.bat'
   pull_request:
     paths:
       - 'app/**'
       - 'gradle/**'
+      - '.github/workflows/**'
+      - 'scripts/**'
       - '*.gradle.kts'
       - 'gradle.properties'
       - 'gradlew'
+      - 'gradlew.bat'
 
 jobs:
   build:
@@ -31,6 +37,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
