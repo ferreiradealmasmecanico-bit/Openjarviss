@@ -1,6 +1,9 @@
 package ai.openjarvis.mobile
 
 import android.os.Bundle
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -340,6 +343,19 @@ fun JarvisApp(applicationContext: android.content.Context) {
                         if (it.isNotBlank()) credentialError = null
                     },
                     onModel = { model = it },
+                    onOpenGeminiKeySetup = {
+                        try {
+                            applicationContext.startActivity(
+                                Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("https://aistudio.google.com/apikey")
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        } catch (e: ActivityNotFoundException) {
+                            Log.e("OpenJarvis", "Could not open a browser for Gemini API key setup.")
+                            connection = "Nenhum navegador disponível"
+                        }
+                    },
                     onSave = {
                         try {
                             persistConfig(explicitlyConfigured = true)
@@ -483,6 +499,7 @@ private fun SettingsPane(
     onBaseUrl: (String) -> Unit,
     onApiKey: (String) -> Unit,
     onModel: (String) -> Unit,
+    onOpenGeminiKeySetup: () -> Unit,
     onSave: () -> Unit,
     onClear: () -> Unit
 ) {
@@ -525,11 +542,25 @@ private fun SettingsPane(
             OutlinedTextField(
                 value = apiKey,
                 onValueChange = onApiKey,
-                label = { Text("API Key") },
+                label = { Text(if (provider == Provider.GEMINI) "Chave da API Gemini" else "API Key") },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth()
             )
+        }
+        if (provider == Provider.GEMINI) {
+            item {
+                Column {
+                    Text(
+                        "A chave é necessária para conversar com o Gemini e fica criptografada neste aparelho.",
+                        color = Color.LightGray,
+                        fontSize = 12.sp
+                    )
+                    TextButton(onClick = onOpenGeminiKeySetup) {
+                        Text("Obter chave no Google AI Studio", color = Cyan)
+                    }
+                }
+            }
         }
         item {
             OutlinedTextField(

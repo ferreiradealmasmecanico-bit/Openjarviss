@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       run_gemini_smoke_test:
-        description: Run a live request to Gemini (requires the GEMINI_API_KEY secret)
+        description: Run a live Gemini request (requires repository secret GEMINI_API_KEY)
         required: false
         type: boolean
         default: false
@@ -52,6 +52,14 @@ jobs:
 
       - name: Install Android SDK packages
         run: bash ./scripts/with-network-retries.sh sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Require Gemini API key for live test
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_gemini_smoke_test }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::error::Add GEMINI_API_KEY in repository Actions secrets before enabling the live Gemini test."
+            exit 1
+          fi
 
       - name: Run tests and build debug APK
         run: bash ./scripts/with-network-retries.sh ./gradlew --no-daemon --info test assembleDebug

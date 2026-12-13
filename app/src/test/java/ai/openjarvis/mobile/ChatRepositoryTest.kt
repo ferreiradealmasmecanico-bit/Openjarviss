@@ -71,4 +71,18 @@ class ChatRepositoryTest {
         assertEquals(Provider.GEMINI, provider)
         assertTrue(prefs.getBoolean("providerConfigured", false).not())
     }
+
+    @Test
+    fun migratesRetiredGeminiDefaultModel() {
+        val prefs = context.getSharedPreferences("legacy_gemini_model_test", 0)
+        prefs.edit()
+            .clear()
+            .putString("provider", Provider.GEMINI.name)
+            .putString("model", "gemini-2.0-flash")
+            .putString("model_GEMINI", "gemini-2.0-flash")
+            .commit()
+
+        assertEquals("gemini-2.5-flash", loadModel(prefs, Provider.GEMINI))
+        assertEquals("gemini-2.5-flash", prefs.getString("model_GEMINI", null))
+    }
 }

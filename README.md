@@ -67,6 +67,8 @@ Abra **Config** no aplicativo.
 
 Em uma instalação nova, o app seleciona Gemini e não tenta conectar a `127.0.0.1`. Configure a API Key nas configurações; ela é usada diretamente nas chamadas HTTPS e fica criptografada com Android Keystore. O indicador só muda para **Conectado** após receber conteúdo do provedor. Erros HTTP, falhas de rede e respostas vazias são apresentados como falhas, sem resposta simulada. O botão **Parar** cancela a geração em andamento.
 
+Na configuração Gemini, **Obter chave no Google AI Studio** abre a página oficial para criar a chave. Volte ao app, cole a chave em **Chave da API Gemini** e toque em **Salvar configuração**. Não há chave padrão no app. Para habilitar o teste real do Actions, adicione a mesma chave como `GEMINI_API_KEY` em **Settings → Secrets and variables → Actions** no repositório.
+
 ### Servidor OpenJarvis
 
 - URL base: `https://servidor.exemplo` ou `http://IP_LOCAL:8000`;
@@ -79,7 +81,7 @@ HTTP cleartext está habilitado apenas na variante Debug para desenvolvimento em
 ### Gemini
 
 - URL base: `https://generativelanguage.googleapis.com/v1beta`;
-- modelo: por exemplo `gemini-2.0-flash`;
+- modelo padrão: `gemini-2.5-flash`;
 - API Key obrigatória.
 
 ### OpenAI

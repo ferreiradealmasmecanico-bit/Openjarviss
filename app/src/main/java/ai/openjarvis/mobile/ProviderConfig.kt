@@ -20,7 +20,7 @@ fun defaultBaseUrl(provider: Provider): String = when (provider) {
 
 fun defaultModel(provider: Provider): String = when (provider) {
     Provider.OPENJARVIS_SERVER -> "default"
-    Provider.GEMINI -> "gemini-2.0-flash"
+    Provider.GEMINI -> "gemini-2.5-flash"
     Provider.OPENAI -> "gpt-4o-mini"
     Provider.OPENAI_COMPATIBLE -> "default"
 }
@@ -66,12 +66,28 @@ fun loadBaseUrl(prefs: SharedPreferences, provider: Provider): String {
 }
 
 fun loadModel(prefs: SharedPreferences, provider: Provider): String {
-    prefs.getString("model_${provider.name}", null)?.let { return it }
+    prefs.getString("model_${provider.name}", null)?.let { savedModel ->
+        return migrateGeminiModel(prefs, provider, savedModel)
+    }
     val configuredProvider = runCatching {
         Provider.valueOf(prefs.getString("provider", Provider.GEMINI.name) ?: Provider.GEMINI.name)
     }.getOrDefault(Provider.GEMINI)
     if (configuredProvider == provider) {
-        prefs.getString("model", null)?.let { return it }
+        prefs.getString("model", null)?.let { savedModel ->
+            return migrateGeminiModel(prefs, provider, savedModel)
+        }
     }
     return defaultModel(provider)
+}
+
+private fun migrateGeminiModel(prefs: SharedPreferences, provider: Provider, savedModel: String): String {
+    if (provider != Provider.GEMINI || savedModel != "gemini-2.0-flash") return savedModel
+    val replacement = defaultModel(Provider.GEMINI)
+    val editor = prefs.edit().putString("model_${Provider.GEMINI.name}", replacement)
+    val configuredProvider = runCatching {
+        Provider.valueOf(prefs.getString("provider", Provider.GEMINI.name) ?: Provider.GEMINI.name)
+    }.getOrDefault(Provider.GEMINI)
+    if (configuredProvider == Provider.GEMINI) editor.putString("model", replacement)
+    editor.apply()
+    return replacement
 }
