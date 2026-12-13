@@ -9,6 +9,8 @@ enum class Provider(val displayName: String) {
     OPENAI_COMPATIBLE("API compatível com OpenAI")
 }
 
+fun apiKeyPreferenceKey(provider: Provider): String = "api_key_${provider.name}"
+
 fun defaultBaseUrl(provider: Provider): String = when (provider) {
     Provider.OPENJARVIS_SERVER -> "http://127.0.0.1:8000"
     Provider.GEMINI -> "https://generativelanguage.googleapis.com/v1beta"

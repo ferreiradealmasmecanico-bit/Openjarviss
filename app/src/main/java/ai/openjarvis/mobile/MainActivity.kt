@@ -47,14 +47,21 @@ fun JarvisApp(applicationContext: android.content.Context) {
     val secure = remember { SecurePreferences(applicationContext) }
     val repository = remember { ChatRepository(applicationContext) }
     var provider by remember { mutableStateOf(loadInitialProvider(prefs)) }
+    val initialCredential = remember {
+        runCatching { secure.get(apiKeyPreferenceKey(provider)).orEmpty() }
+    }
     var baseUrl by remember { mutableStateOf(loadBaseUrl(prefs, provider)) }
-    var apiKey by remember { mutableStateOf(secure.get("api_key_$provider") ?: "") }
+    var apiKey by remember { mutableStateOf(initialCredential.getOrDefault("")) }
+    var credentialError by remember {
+        mutableStateOf(initialCredential.exceptionOrNull()?.message)
+    }
     var model by remember { mutableStateOf(loadModel(prefs, provider)) }
     var tab by remember { mutableStateOf("chat") }
     var busy by remember { mutableStateOf(false) }
     var connection by remember {
         mutableStateOf(
-            if (apiKey.isBlank() && provider != Provider.OPENJARVIS_SERVER) "Configure uma API Key"
+            if (credentialError != null) "Falha ao recuperar API Key"
+            else if (apiKey.isBlank() && provider != Provider.OPENJARVIS_SERVER) "Configure uma API Key"
             else "Não testada"
         )
     }
@@ -68,7 +75,7 @@ fun JarvisApp(applicationContext: android.content.Context) {
     val scope = rememberCoroutineScope()
     val api = remember { OpenJarvisApi() }
 
-    fun persistConfig(explicitlyConfigured: Boolean = false) {
+    fun persistConfig(explicitlyConfigured: Boolean = false): String {
         val editor = prefs.edit()
             .putString("provider", provider.name)
             .putString("baseUrl", baseUrl.trim())
@@ -83,8 +90,23 @@ fun JarvisApp(applicationContext: android.content.Context) {
         }
         if (explicitlyConfigured) editor.putBoolean("providerConfigured", true)
         editor.apply()
-        secure.put("api_key_$provider", apiKey.trim())
-        apiKey = secure.get("api_key_$provider") ?: ""
+        val keyName = apiKeyPreferenceKey(provider)
+        val value = apiKey.trim()
+        if (value.isNotEmpty()) {
+            secure.put(keyName, value)
+        } else if (explicitlyConfigured) {
+            secure.put(keyName, "")
+        }
+        if (credentialError != null && value.isBlank()) {
+            throw CredentialStorageException(credentialError ?: "A chave salva não pôde ser recuperada.")
+        }
+        val recovered = secure.get(keyName).orEmpty()
+        if (value.isNotEmpty() && recovered != value) {
+            throw CredentialStorageException("A chave salva não pôde ser confirmada no armazenamento seguro.")
+        }
+        apiKey = recovered
+        credentialError = null
+        return recovered
     }
 
     fun activeMessages(): MutableList<ChatMessage> {
@@ -169,7 +191,6 @@ fun JarvisApp(applicationContext: android.content.Context) {
                         messages.add(ChatMessage("user", prompt))
                         val requestProvider = provider
                         val requestBaseUrl = baseUrl
-                        val requestApiKey = apiKey
                         val requestModel = model
                         val requestMessages = messages.toList()
                         val requestConversationId = activeId ?: System.currentTimeMillis()
@@ -181,7 +202,7 @@ fun JarvisApp(applicationContext: android.content.Context) {
                         activeGeneration = scope.launch {
                             val answer = StringBuilder()
                             try {
-                                persistConfig()
+                                val requestApiKey = persistConfig()
                                 api.stream(
                                     requestProvider,
                                     requestBaseUrl,
@@ -216,6 +237,34 @@ fun JarvisApp(applicationContext: android.content.Context) {
                                 }
                                 connectionOk = false
                                 connection = "Interrompido"
+                            } catch (e: CredentialStorageException) {
+                                appendFailure(
+                                    requestConversationId,
+                                    answer.toString(),
+                                    "Falha no armazenamento seguro da API Key: ${e.message}"
+                                )
+                                connectionOk = false
+                                connection = "Falha na API Key salva"
+                            } catch (e: ProviderAuthenticationException) {
+                                appendFailure(requestConversationId, answer.toString(), e.message.orEmpty())
+                                connectionOk = false
+                                connection = "Falha de autenticação"
+                            } catch (e: ProviderModelException) {
+                                appendFailure(requestConversationId, answer.toString(), e.message.orEmpty())
+                                connectionOk = false
+                                connection = "Modelo inválido"
+                            } catch (e: ProviderRateLimitException) {
+                                appendFailure(requestConversationId, answer.toString(), e.message.orEmpty())
+                                connectionOk = false
+                                connection = "Limite do provedor"
+                            } catch (e: ProviderHttpException) {
+                                appendFailure(requestConversationId, answer.toString(), e.message.orEmpty())
+                                connectionOk = false
+                                connection = "Erro do provedor"
+                            } catch (e: ProviderConfigurationException) {
+                                appendFailure(requestConversationId, answer.toString(), "Configuração inválida: ${e.message}")
+                                connectionOk = false
+                                connection = "Configuração inválida"
                             } catch (e: IllegalArgumentException) {
                                 appendFailure(requestConversationId, answer.toString(), "Erro: ${e.message}")
                                 connectionOk = false
@@ -225,7 +274,7 @@ fun JarvisApp(applicationContext: android.content.Context) {
                                 connectionOk = false
                                 connection = "Sem conexão"
                             } catch (e: Exception) {
-                                Log.e("OpenJarvis", "Unexpected chat failure.", e)
+                                Log.e("OpenJarvis", "Unexpected chat failure (${e.javaClass.simpleName}).")
                                 appendFailure(
                                     requestConversationId,
                                     answer.toString(),
@@ -258,27 +307,50 @@ fun JarvisApp(applicationContext: android.content.Context) {
                     apiKey = apiKey,
                     model = model,
                     onProvider = { selected ->
-                        secure.put("api_key_$provider", apiKey)
-                        provider = selected
-                        apiKey = secure.get("api_key_$selected") ?: ""
-                        baseUrl = loadBaseUrl(prefs, selected)
-                        model = loadModel(prefs, selected)
-                        connectionOk = false
-                        connection = if (apiKey.isBlank() && selected != Provider.OPENJARVIS_SERVER) {
-                            "Configure uma API Key"
-                        } else {
-                            "Não testada"
+                        try {
+                            if (apiKey.isNotBlank()) {
+                                val keyName = apiKeyPreferenceKey(provider)
+                                secure.put(keyName, apiKey.trim())
+                                if (secure.get(keyName) != apiKey.trim()) {
+                                    throw CredentialStorageException("A chave atual não pôde ser confirmada.")
+                                }
+                            }
+                            provider = selected
+                            baseUrl = loadBaseUrl(prefs, selected)
+                            model = loadModel(prefs, selected)
+                            val storedKey = secure.get(apiKeyPreferenceKey(selected)).orEmpty()
+                            apiKey = storedKey
+                            credentialError = null
+                            connectionOk = false
+                            connection = if (apiKey.isBlank() && selected != Provider.OPENJARVIS_SERVER) {
+                                "Configure uma API Key"
+                            } else {
+                                "Não testada"
+                            }
+                        } catch (e: CredentialStorageException) {
+                            apiKey = ""
+                            credentialError = e.message ?: "Não foi possível acessar a chave salva."
+                            connectionOk = false
+                            connection = "Falha ao recuperar API Key"
                         }
                     },
                     onBaseUrl = { baseUrl = it },
-                    onApiKey = { apiKey = it },
+                    onApiKey = {
+                        apiKey = it
+                        if (it.isNotBlank()) credentialError = null
+                    },
                     onModel = { model = it },
                     onSave = {
-                        persistConfig(explicitlyConfigured = true)
-                        connection = if (apiKey.isBlank() && provider != Provider.OPENJARVIS_SERVER) {
-                            "Configure uma API Key"
-                        } else {
-                            "Configuração salva · ainda não testada"
+                        try {
+                            persistConfig(explicitlyConfigured = true)
+                            connection = if (apiKey.isBlank() && provider != Provider.OPENJARVIS_SERVER) {
+                                "Configure uma API Key"
+                            } else {
+                                "Configuração salva · ainda não testada"
+                            }
+                        } catch (e: CredentialStorageException) {
+                            credentialError = e.message ?: "Não foi possível salvar a chave."
+                            connection = "Falha ao salvar API Key"
                         }
                         connectionOk = false
                     },

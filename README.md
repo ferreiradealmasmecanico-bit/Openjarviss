@@ -96,6 +96,8 @@ Use uma URL base terminada em `/v1` ou em `/chat/completions`. O app envia JSON 
 
 - a API key não aparece no APK como constante;
 - a chave AES fica no Android Keystore;
+- a credencial é salva sincronamente no SharedPreferences criptografado e relida pelo mesmo nome de preferência antes do envio;
+- falhas de descriptografia são exibidas sem apagar automaticamente o valor armazenado;
 - histórico não contém credenciais;
 - backup de dados do aplicativo está desativado;
 - entradas são limitadas;

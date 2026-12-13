@@ -14,7 +14,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.io.IOException
+import javax.crypto.KeyGenerator
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30])
@@ -48,7 +48,7 @@ class OpenJarvisApiTest {
         val chunks = api.stream(
             Provider.GEMINI,
             server.url("/v1beta").toString().trimEnd('/'),
-            "test-key-not-for-production",
+            "  test-key-not-for-production \n",
             "gemini-test",
             listOf(
                 ChatMessage("user", "Primeira pergunta"),
@@ -111,9 +111,59 @@ class OpenJarvisApiTest {
             ).toList()
         }.exceptionOrNull()
 
-        assertTrue(failure is IOException)
-        assertEquals("Invalid API key", failure?.message)
+        assertTrue(failure is ProviderAuthenticationException)
+        assertTrue(failure?.message.orEmpty().contains("recusou a API Key"))
         assertFalse(server.takeRequest().path.orEmpty().contains("test-key-not-for-production"))
+    }
+
+    @Test
+    fun reportsInvalidGeminiKeyFromBadRequestAsAuthenticationFailure() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(400)
+                .setBody("""{"error":{"message":"API key not valid. Please pass a valid API key."}}""")
+        )
+
+        val failure = runCatching {
+            api.stream(
+                Provider.GEMINI,
+                server.url("/v1beta").toString().trimEnd('/'),
+                "test-key-not-for-production",
+                "gemini-test",
+                listOf(ChatMessage("user", "Hello"))
+            ).toList()
+        }.exceptionOrNull()
+
+        assertTrue(failure is ProviderAuthenticationException)
+        assertFalse(failure?.message.orEmpty().contains("test-key-not-for-production"))
+    }
+
+    @Test
+    fun sendsGeminiKeyRestoredFromSecurePreferences() = runBlocking {
+        val key = "AIza-test-value-for-unit-test"
+        val testKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val secure = SecurePreferences(
+            org.robolectric.RuntimeEnvironment.getApplication(),
+            { testKey }
+        )
+        secure.put(apiKeyPreferenceKey(Provider.GEMINI), key)
+        val restoredKey = secure.get(apiKeyPreferenceKey(Provider.GEMINI)).orEmpty()
+        server.enqueue(
+            MockResponse()
+                .addHeader("Content-Type", "text/event-stream")
+                .setBody("""data: {"candidates":[{"content":{"parts":[{"text":"OK"}]}}]}""" + "\n\n")
+        )
+
+        val chunks = api.stream(
+            Provider.GEMINI,
+            server.url("/v1beta").toString().trimEnd('/'),
+            restoredKey,
+            "gemini-test",
+            listOf(ChatMessage("user", "Hello"))
+        ).toList()
+
+        assertEquals(listOf("OK"), chunks)
+        assertEquals(key, server.takeRequest().getHeader("x-goog-api-key"))
     }
 
     @Test
@@ -129,6 +179,38 @@ class OpenJarvisApiTest {
         }.exceptionOrNull()
 
         assertTrue(failure is IllegalArgumentException)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun reportsMissingGeminiKeyAsConfigurationError() {
+        val failure = runCatching {
+            api.stream(
+                Provider.GEMINI,
+                server.url("/v1beta").toString().trimEnd('/'),
+                "   ",
+                "gemini-test",
+                listOf(ChatMessage("user", "Hello"))
+            )
+        }.exceptionOrNull()
+
+        assertTrue(failure is ProviderConfigurationException)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun reportsInvalidGeminiModelAsModelError() {
+        val failure = runCatching {
+            api.stream(
+                Provider.GEMINI,
+                server.url("/v1beta").toString().trimEnd('/'),
+                "test-key",
+                "invalid model name",
+                listOf(ChatMessage("user", "Hello"))
+            )
+        }.exceptionOrNull()
+
+        assertTrue(failure is ProviderModelException)
         assertEquals(0, server.requestCount)
     }
 }
