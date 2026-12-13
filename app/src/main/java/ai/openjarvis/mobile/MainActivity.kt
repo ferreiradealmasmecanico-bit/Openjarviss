@@ -85,6 +85,15 @@ fun JarvisApp(applicationContext: android.content.Context) {
         repository.save(updated)
     }
 
+    fun appendError(conversationId: Long, message: String) {
+        val current = conversations.find { it.id == conversationId } ?: return
+        saveConversation(
+            conversationId,
+            current.messages + ChatMessage("assistant", message),
+            select = false
+        )
+    }
+
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = Cyan,
@@ -237,14 +246,6 @@ fun JarvisApp(applicationContext: android.content.Context) {
         )
     }
 
-    fun appendError(conversationId: Long, message: String) {
-        val current = conversations.find { it.id == conversationId } ?: return
-        saveConversation(
-            conversationId,
-            current.messages + ChatMessage("assistant", message),
-            select = false
-        )
-    }
 }
 
 @Composable
