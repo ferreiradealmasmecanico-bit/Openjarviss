@@ -7,6 +7,8 @@ import android.net.Uri
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -21,6 +23,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -156,7 +162,11 @@ fun JarvisApp(applicationContext: android.content.Context) {
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp)
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("OPENJARVIS", color = Cyan, fontSize = 22.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CoreVisualization(Modifier.size(38.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text("OPENJARVIS", color = Cyan, fontSize = 20.sp)
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(
                             color = if (connectionOk) Color(0xFF50D890) else Color(0xFFFFA65A),
@@ -172,6 +182,7 @@ fun JarvisApp(applicationContext: android.content.Context) {
 
             when (tab) {
                 "chat" -> ChatPane(
+                    provider = provider,
                     messages = activeMessages().let { savedMessages ->
                         if (streamingResponse.isNotEmpty() &&
                             savedMessages.lastOrNull() != ChatMessage("assistant", streamingResponse)
@@ -184,6 +195,9 @@ fun JarvisApp(applicationContext: android.content.Context) {
                     input = input,
                     busy = busy,
                     isStreaming = streamingResponse.isNotEmpty(),
+                    connection = connection,
+                    isConnected = connectionOk,
+                    onConfigure = { tab = "settings" },
                     onInput = { input = it },
                     onStop = { activeGeneration?.cancel() },
                     onSend = {
@@ -403,10 +417,14 @@ fun JarvisApp(applicationContext: android.content.Context) {
 
 @Composable
 private fun ChatPane(
+    provider: Provider,
     messages: List<ChatMessage>,
     input: String,
     busy: Boolean,
     isStreaming: Boolean,
+    connection: String,
+    isConnected: Boolean,
+    onConfigure: () -> Unit,
     onInput: (String) -> Unit,
     onStop: () -> Unit,
     onSend: () -> Unit
@@ -419,11 +437,43 @@ private fun ChatPane(
         ) {
             if (messages.isEmpty()) {
                 item {
-                    Text(
-                        "Nova conversa. Escolha o provedor nas Configurações.",
-                        color = Color.LightGray,
-                        modifier = Modifier.padding(8.dp)
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 18.dp)
+                    ) {
+                        CoreVisualization(Modifier.fillMaxWidth().height(220.dp))
+                        Surface(
+                            color = Panel.copy(alpha = 0.96f),
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.dp, Cyan.copy(alpha = 0.65f)),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp)
+                            ) {
+                                Text("Olá. Sou o OpenJarvis.", color = Color.White, fontSize = 20.sp)
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    if (isConnected) "Como posso ajudar você hoje?"
+                                    else "Configure o provedor para iniciar uma conversa.",
+                                    color = Color.LightGray,
+                                    fontSize = 14.sp
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(connection, color = if (isConnected) Color(0xFF50D890) else Cyan, fontSize = 12.sp)
+                                if (!isConnected) {
+                                    Spacer(Modifier.height(10.dp))
+                                    OutlinedButton(onClick = onConfigure) {
+                                        Text(
+                                            if (provider == Provider.GEMINI) "CONFIGURAR GEMINI"
+                                            else "CONFIGURAR PROVEDOR"
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             items(messages) { message ->
@@ -459,6 +509,41 @@ private fun ChatPane(
                 Button(enabled = input.isNotBlank(), onClick = onSend) { Text("ENVIAR") }
             }
         }
+    }
+}
+
+@Composable
+private fun CoreVisualization(modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val radius = minOf(size.width, size.height) * 0.32f
+        val bounds = Size(radius * 2f, radius * 2f)
+        val topLeft = Offset(center.x - radius, center.y - radius)
+
+        drawCircle(Color(0xFF06192D), radius * 1.38f, center)
+        drawCircle(Cyan.copy(alpha = 0.12f), radius * 1.26f, center, style = Stroke(1.dp.toPx()))
+        drawCircle(Cyan.copy(alpha = 0.35f), radius * 1.08f, center, style = Stroke(2.dp.toPx()))
+        drawArc(
+            color = Cyan.copy(alpha = 0.9f),
+            startAngle = 208f,
+            sweepAngle = 236f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = bounds,
+            style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = Color(0xFF168BFF).copy(alpha = 0.8f),
+            startAngle = 25f,
+            sweepAngle = 74f,
+            useCenter = false,
+            topLeft = Offset(center.x - radius * 1.15f, center.y - radius * 1.15f),
+            size = Size(radius * 2.3f, radius * 2.3f),
+            style = Stroke(width = 2.dp.toPx())
+        )
+        drawCircle(Cyan.copy(alpha = 0.8f), radius * 0.48f, center, style = Stroke(2.dp.toPx()))
+        drawCircle(Color(0xFF123957), radius * 0.27f, center)
+        drawCircle(Cyan.copy(alpha = 0.9f), radius * 0.07f, center)
     }
 }
 
