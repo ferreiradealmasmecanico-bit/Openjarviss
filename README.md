@@ -22,6 +22,8 @@ Consequentemente, histórico e contexto multi-turn são enviados pelos provedore
 ## Funcionalidades
 
 - chat nativo;
+- Gemini como provedor inicial, sem exigir servidor local;
+- respostas incrementais em streaming e cancelamento da geração;
 - histórico persistente limitado a 25 conversas e 50 mensagens por conversa;
 - provedores intercambiáveis;
 - API keys protegidas pelo Android Keystore;
@@ -63,6 +65,8 @@ Pelo terminal:
 
 Abra **Config** no aplicativo.
 
+Em uma instalação nova, o app seleciona Gemini e não tenta conectar a `127.0.0.1`. Configure a API Key nas configurações; ela é usada diretamente nas chamadas HTTPS e fica criptografada com Android Keystore. O indicador só muda para **Conectado** após receber conteúdo do provedor. Erros HTTP, falhas de rede e respostas vazias são apresentados como falhas, sem resposta simulada. O botão **Parar** cancela a geração em andamento.
+
 ### Servidor OpenJarvis
 
 - URL base: `https://servidor.exemplo` ou `http://IP_LOCAL:8000`;
@@ -99,7 +103,7 @@ Use uma URL base terminada em `/v1` ou em `/chat/completions`. O app envia JSON 
 
 ## GitHub Actions
 
-O workflow `.github/workflows/android.yml` executa testes e gera o APK Debug.
+O workflow `.github/workflows/android.yml` executa testes e gera o APK Debug. Para solicitar o teste de smoke contra a API Gemini real, configure o secret `GEMINI_API_KEY` e dispare `workflow_dispatch` com `run_gemini_smoke_test=true`; o secret não é disponibilizado em execuções de pull request. Sem essa opção, o teste real é ignorado e os testes locais continuam sendo executados.
 Usa JDK 17, Gradle Wrapper 8.9, AGP 8.7.3, Kotlin 2.0.21, Google Maven, Maven Central e SDK/API 35. O cache Gradle é habilitado e falhas de rede reconhecidas são tentadas novamente até três vezes; falhas de compilação ou outras causas param sem ocultar o log.
 
 Para gerar Release assinado, configure estes GitHub Secrets:

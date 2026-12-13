@@ -2,6 +2,12 @@ name: Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      run_gemini_smoke_test:
+        description: Run a live request to Gemini (requires the GEMINI_API_KEY secret)
+        required: false
+        type: boolean
+        default: false
   push:
     paths:
       - 'app/**'
@@ -29,6 +35,7 @@ jobs:
     permissions:
       contents: read
     env:
+      GEMINI_API_KEY: ${{ github.event_name == 'workflow_dispatch' && inputs.run_gemini_smoke_test && secrets.GEMINI_API_KEY || '' }}
       RELEASE_SIGNING_CONFIGURED: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
     steps:
       - uses: actions/checkout@v4

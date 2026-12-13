@@ -22,6 +22,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collect
 import java.io.IOException
 import kotlinx.coroutines.launch
 
@@ -43,27 +46,43 @@ fun JarvisApp(applicationContext: android.content.Context) {
     val prefs = remember { applicationContext.getSharedPreferences("openjarvis_config", android.content.Context.MODE_PRIVATE) }
     val secure = remember { SecurePreferences(applicationContext) }
     val repository = remember { ChatRepository(applicationContext) }
-    var provider by remember { mutableStateOf(Provider.valueOf(prefs.getString("provider", Provider.OPENJARVIS_SERVER.name) ?: Provider.OPENJARVIS_SERVER.name)) }
-    var baseUrl by remember { mutableStateOf(prefs.getString("baseUrl", "http://127.0.0.1:8000") ?: "http://127.0.0.1:8000") }
+    var provider by remember { mutableStateOf(loadInitialProvider(prefs)) }
+    var baseUrl by remember { mutableStateOf(loadBaseUrl(prefs, provider)) }
     var apiKey by remember { mutableStateOf(secure.get("api_key_$provider") ?: "") }
-    var model by remember { mutableStateOf(prefs.getString("model", "default") ?: "default") }
+    var model by remember { mutableStateOf(loadModel(prefs, provider)) }
     var tab by remember { mutableStateOf("chat") }
     var busy by remember { mutableStateOf(false) }
-    var connection by remember { mutableStateOf("Não testada") }
+    var connection by remember {
+        mutableStateOf(
+            if (apiKey.isBlank() && provider != Provider.OPENJARVIS_SERVER) "Configure uma API Key"
+            else "Não testada"
+        )
+    }
     var connectionOk by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
+    var streamingResponse by remember { mutableStateOf("") }
+    var activeGeneration by remember { mutableStateOf<Job?>(null) }
     var conversations by remember { mutableStateOf(repository.load()) }
     var activeId by remember { mutableStateOf(conversations.lastOrNull()?.id) }
     var clearDialog by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val api = remember { OpenJarvisApi() }
 
-    fun persistConfig() {
-        prefs.edit()
+    fun persistConfig(explicitlyConfigured: Boolean = false) {
+        val editor = prefs.edit()
             .putString("provider", provider.name)
             .putString("baseUrl", baseUrl.trim())
             .putString("model", model.trim())
-            .apply()
+            .putString("baseUrl_${provider.name}", baseUrl.trim())
+            .putString("model_${provider.name}", model.trim())
+        when (provider) {
+            Provider.GEMINI -> editor.putString("geminiBaseUrl", baseUrl.trim())
+            Provider.OPENAI -> editor.putString("openAiBaseUrl", baseUrl.trim())
+            Provider.OPENAI_COMPATIBLE -> editor.putString("compatibleBaseUrl", baseUrl.trim())
+            Provider.OPENJARVIS_SERVER -> editor.putString("serverBaseUrl", baseUrl.trim())
+        }
+        if (explicitlyConfigured) editor.putBoolean("providerConfigured", true)
+        editor.apply()
         secure.put("api_key_$provider", apiKey.trim())
         apiKey = secure.get("api_key_$provider") ?: ""
     }
@@ -85,11 +104,15 @@ fun JarvisApp(applicationContext: android.content.Context) {
         repository.save(updated)
     }
 
-    fun appendError(conversationId: Long, message: String) {
+    fun appendFailure(conversationId: Long, partialResponse: String, message: String) {
         val current = conversations.find { it.id == conversationId } ?: return
+        val additions = buildList {
+            if (partialResponse.isNotEmpty()) add(ChatMessage("assistant", partialResponse))
+            add(ChatMessage("assistant", message))
+        }
         saveConversation(
             conversationId,
-            current.messages + ChatMessage("assistant", message),
+            current.messages + additions,
             select = false
         )
     }
@@ -124,48 +147,96 @@ fun JarvisApp(applicationContext: android.content.Context) {
 
             when (tab) {
                 "chat" -> ChatPane(
-                    messages = activeMessages(),
+                    messages = activeMessages().let { savedMessages ->
+                        if (streamingResponse.isNotEmpty() &&
+                            savedMessages.lastOrNull() != ChatMessage("assistant", streamingResponse)
+                        ) {
+                            savedMessages + ChatMessage("assistant", streamingResponse)
+                        } else {
+                            savedMessages
+                        }
+                    },
                     input = input,
                     busy = busy,
+                    isStreaming = streamingResponse.isNotEmpty(),
                     onInput = { input = it },
+                    onStop = { activeGeneration?.cancel() },
                     onSend = {
                         val prompt = input.trim()
                         if (prompt.isBlank() || busy) return@ChatPane
                         input = ""
                         val messages = activeMessages().toMutableList()
                         messages.add(ChatMessage("user", prompt))
+                        val requestProvider = provider
+                        val requestBaseUrl = baseUrl
+                        val requestApiKey = apiKey
+                        val requestModel = model
+                        val requestMessages = messages.toList()
                         val requestConversationId = activeId ?: System.currentTimeMillis()
                         saveConversation(requestConversationId, messages, select = true)
                         busy = true
-                        scope.launch {
+                        streamingResponse = ""
+                        connectionOk = false
+                        connection = "Conectando…"
+                        activeGeneration = scope.launch {
+                            val answer = StringBuilder()
                             try {
                                 persistConfig()
-                                val answer = api.send(provider, baseUrl, apiKey, model, messages)
+                                api.stream(
+                                    requestProvider,
+                                    requestBaseUrl,
+                                    requestApiKey,
+                                    requestModel,
+                                    requestMessages
+                                ).collect { chunk ->
+                                    answer.append(chunk)
+                                    streamingResponse = answer.toString()
+                                    connectionOk = true
+                                    connection = "Conectado"
+                                }
+                                if (answer.isEmpty()) throw IOException("O provedor encerrou sem retornar texto.")
                                 val current = conversations.find { it.id == requestConversationId }
                                 if (current != null) {
                                     saveConversation(
                                         requestConversationId,
-                                        current.messages + ChatMessage("assistant", answer),
+                                        current.messages + ChatMessage("assistant", answer.toString()),
                                         select = false
                                     )
                                 }
                                 connectionOk = true
                                 connection = "Conectado"
+                            } catch (e: CancellationException) {
+                                val current = conversations.find { it.id == requestConversationId }
+                                if (answer.isNotEmpty() && current != null) {
+                                    saveConversation(
+                                        requestConversationId,
+                                        current.messages + ChatMessage("assistant", answer.toString()),
+                                        select = false
+                                    )
+                                }
+                                connectionOk = false
+                                connection = "Interrompido"
                             } catch (e: IllegalArgumentException) {
-                                appendError(requestConversationId, "Erro: ${e.message}")
+                                appendFailure(requestConversationId, answer.toString(), "Erro: ${e.message}")
                                 connectionOk = false
                                 connection = "Entrada inválida"
                             } catch (e: IOException) {
-                                appendError(requestConversationId, "Erro de conexão: ${e.message}")
+                                appendFailure(requestConversationId, answer.toString(), "Erro de conexão: ${e.message}")
                                 connectionOk = false
                                 connection = "Sem conexão"
                             } catch (e: Exception) {
                                 Log.e("OpenJarvis", "Unexpected chat failure.", e)
-                                appendError(requestConversationId, "Erro inesperado: ${e.message ?: e.javaClass.simpleName}")
+                                appendFailure(
+                                    requestConversationId,
+                                    answer.toString(),
+                                    "Erro inesperado: ${e.message ?: e.javaClass.simpleName}"
+                                )
                                 connectionOk = false
                                 connection = "Falha"
                             } finally {
                                 busy = false
+                                activeGeneration = null
+                                streamingResponse = ""
                             }
                         }
                     }
@@ -190,31 +261,25 @@ fun JarvisApp(applicationContext: android.content.Context) {
                         secure.put("api_key_$provider", apiKey)
                         provider = selected
                         apiKey = secure.get("api_key_$selected") ?: ""
-                        baseUrl = when (selected) {
-                            Provider.GEMINI -> prefs.getString("geminiBaseUrl", "https://generativelanguage.googleapis.com/v1beta") ?: ""
-                            Provider.OPENAI -> prefs.getString("openAiBaseUrl", "https://api.openai.com/v1") ?: ""
-                            Provider.OPENAI_COMPATIBLE -> prefs.getString("compatibleBaseUrl", baseUrl) ?: baseUrl
-                            Provider.OPENJARVIS_SERVER -> prefs.getString("serverBaseUrl", "http://127.0.0.1:8000") ?: ""
-                        }
-                        model = when (selected) {
-                            Provider.GEMINI -> "gemini-2.0-flash"
-                            Provider.OPENAI -> "gpt-4o-mini"
-                            Provider.OPENAI_COMPATIBLE -> "default"
-                            Provider.OPENJARVIS_SERVER -> "default"
+                        baseUrl = loadBaseUrl(prefs, selected)
+                        model = loadModel(prefs, selected)
+                        connectionOk = false
+                        connection = if (apiKey.isBlank() && selected != Provider.OPENJARVIS_SERVER) {
+                            "Configure uma API Key"
+                        } else {
+                            "Não testada"
                         }
                     },
                     onBaseUrl = { baseUrl = it },
                     onApiKey = { apiKey = it },
                     onModel = { model = it },
                     onSave = {
-                        persistConfig()
-                        when (provider) {
-                            Provider.GEMINI -> prefs.edit().putString("geminiBaseUrl", baseUrl).apply()
-                            Provider.OPENAI -> prefs.edit().putString("openAiBaseUrl", baseUrl).apply()
-                            Provider.OPENAI_COMPATIBLE -> prefs.edit().putString("compatibleBaseUrl", baseUrl).apply()
-                            Provider.OPENJARVIS_SERVER -> prefs.edit().putString("serverBaseUrl", baseUrl).apply()
+                        persistConfig(explicitlyConfigured = true)
+                        connection = if (apiKey.isBlank() && provider != Provider.OPENJARVIS_SERVER) {
+                            "Configure uma API Key"
+                        } else {
+                            "Configuração salva · ainda não testada"
                         }
-                        connection = "Configuração salva"
                         connectionOk = false
                     },
                     onClear = { clearDialog = true }
@@ -253,7 +318,9 @@ private fun ChatPane(
     messages: List<ChatMessage>,
     input: String,
     busy: Boolean,
+    isStreaming: Boolean,
     onInput: (String) -> Unit,
+    onStop: () -> Unit,
     onSend: () -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
@@ -285,7 +352,7 @@ private fun ChatPane(
                     }
                 }
             }
-            if (busy) item { Text("OpenJarvis está processando…", color = Cyan, fontSize = 12.sp) }
+            if (busy && !isStreaming) item { Text("Conectando e gerando resposta…", color = Cyan, fontSize = 12.sp) }
         }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
             OutlinedTextField(
@@ -298,7 +365,11 @@ private fun ChatPane(
                 keyboardActions = KeyboardActions(onSend = { onSend() })
             )
             Spacer(Modifier.width(8.dp))
-            Button(enabled = input.isNotBlank() && !busy, onClick = onSend) { Text("ENVIAR") }
+            if (busy) {
+                OutlinedButton(onClick = onStop) { Text("PARAR") }
+            } else {
+                Button(enabled = input.isNotBlank(), onClick = onSend) { Text("ENVIAR") }
+            }
         }
     }
 }
