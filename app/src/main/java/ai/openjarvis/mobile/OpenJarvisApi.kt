@@ -17,8 +17,8 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-class ProviderConfigurationException(message: String) : IllegalArgumentException(message)
-class ProviderModelException(message: String) : IllegalArgumentException(message)
+class ProviderConfigurationException(message: String) : IOException(message)
+class ProviderModelException(message: String) : IOException(message)
 class ProviderAuthenticationException(message: String) : IOException(message)
 class ProviderRateLimitException(message: String) : IOException(message)
 class ProviderHttpException(val statusCode: Int, message: String) : IOException(message)
