@@ -18,7 +18,7 @@ for attempt in $(seq 1 "$max_attempts"); do
     exit 0
   fi
 
-  if ! grep -Eiq 'UnknownHostException|Temporary failure in name resolution|Connection reset|Read timed out|timed out|HTTP (429|5[0-9][0-9])|status code (429|5[0-9][0-9])|TLS handshake|Could not (GET|HEAD)' "$log_file"; then
+  if ! grep -Eiq 'UnknownHostException|Temporary failure in name resolution|Connection reset|Read timed out|timed out|HTTP (429|5[0-9][0-9])|HTTP response code: (429|5[0-9][0-9])|status code (429|5[0-9][0-9])|TLS handshake|Could not (GET|HEAD)' "$log_file"; then
     rm -f "$log_file"
     exit "$status"
   fi
